@@ -45,3 +45,35 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Source-only sync ignores
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.mp4
+*.mov
+*.avi
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.har
+*.zip
+*.tar
+*.gz
+*.tgz
+*.7z
+*.rar
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.log
+backups/
+outputs/
+uploads/
+browser-state/
+.ralph/
