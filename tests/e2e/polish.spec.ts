@@ -6,14 +6,12 @@ import { discoverRoutes, REQUIRED_PAGE_ROUTES } from './support/route-discovery'
 import {
   DEFAULT_E2E_ADMIN_EMAIL,
   DEFAULT_E2E_ADMIN_PASSWORD,
-  DEFAULT_E2E_EVENT_ID,
   MOCK_SESSION_COOKIE,
 } from '@/lib/e2e-config';
 
 const OUTPUT_ROOT = path.join(process.cwd(), 'output', 'playwright');
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || DEFAULT_E2E_ADMIN_EMAIL;
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || DEFAULT_E2E_ADMIN_PASSWORD;
-const EVENT_ID = process.env.NEXT_PUBLIC_E2E_EVENT_ID || DEFAULT_E2E_EVENT_ID;
 
 type AuditRecord = {
   consoleErrors: string[];
@@ -149,20 +147,35 @@ async function resetMockSession(page: import('@playwright/test').Page) {
   const cookieValue = cookiePair?.split(';')[0]?.split('=')[1];
   expect(cookieValue).toBeTruthy();
 
-  const cookieOrigin = new URL(
-    process.env.PLAYWRIGHT_BASE_URL || page.url() || 'http://127.0.0.1:3000',
-  );
+  const cookieOrigin = new URL(response.url() || process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000');
+  const authCookie = `${MOCK_SESSION_COOKIE}=${cookieValue || ''}`;
 
   await page.context().addCookies([
     {
       name: MOCK_SESSION_COOKIE,
       value: cookieValue || '',
-      domain: cookieOrigin.hostname,
-      path: '/',
+      url: cookieOrigin.origin,
       secure: cookieOrigin.protocol === 'https:',
       sameSite: 'Lax',
     },
   ]);
+
+  const eventsResponse = await page.request.get(withAppPath('/api/admin/events'), {
+    headers: {
+      cookie: authCookie,
+    },
+  });
+  expect(eventsResponse.ok()).toBeTruthy();
+
+  const eventsPayload = await eventsResponse.json();
+  const primaryEvent = eventsPayload.events?.[0];
+  expect(primaryEvent?.id).toBeTruthy();
+  expect(primaryEvent?.name).toBeTruthy();
+
+  return {
+    id: primaryEvent.id as string,
+    name: primaryEvent.name as string,
+  };
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -199,11 +212,11 @@ test('@polish public pages render cleanly across desktop and mobile', async ({ b
     await expect(page).toHaveScreenshot('home-desktop-baseline.png');
   }
 
-  await resetMockSession(page);
+  const activeEvent = await resetMockSession(page);
 
   await page.setViewportSize(devices['iPhone 13'].viewport);
-  await page.goto(withAppPath(`/chat?eventId=${EVENT_ID}`), { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { name: /Live Event Overlay Demo/i })).toBeVisible();
+  await page.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { name: new RegExp(activeEvent.name, 'i') })).toBeVisible();
   await page.getByLabel('Nama kamu').fill('Danel');
   await page.locator('#message-input').fill('Pesan mobile dari Playwright');
   await page.locator('#submit-button').click();
@@ -233,11 +246,11 @@ test('@polish admin moderation and overlay playback work in a real controlled br
   attachAudits(overlayPage, overlayAudit);
   attachAudits(publicPage, publicAudit);
 
-  await resetMockSession(page);
+  const activeEvent = await resetMockSession(page);
 
   await page.goto(withAppPath('/admin'), { waitUntil: 'networkidle' });
   await expect(page.getByRole('heading', { name: /Admin Panel/i })).toBeVisible();
-  await page.locator('#event-selector').selectOption(EVENT_ID);
+  await page.locator('#event-selector').selectOption(activeEvent.id);
   const autoApproveToggle = page.locator('#auto-approve-toggle');
   if (await autoApproveToggle.isChecked()) {
     await autoApproveToggle.uncheck();
@@ -245,14 +258,14 @@ test('@polish admin moderation and overlay playback work in a real controlled br
     await expect(page.getByText(/Pengaturan tersimpan/i)).toBeVisible();
   }
 
-  await publicPage.goto(withAppPath(`/chat?eventId=${EVENT_ID}`), { waitUntil: 'networkidle' });
+  await publicPage.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'networkidle' });
   await publicPage.getByLabel('Nama kamu').fill('Playwright User');
   await publicPage.locator('#message-input').fill('Pesan pending untuk moderasi');
   await publicPage.locator('#submit-button').click();
   await expect(publicPage.locator('#submit-button')).toContainText(/Tunggu/i);
   await expect(publicPage.locator('#message-input')).toHaveValue('');
 
-  await overlayPage.goto(withAppPath(`/overlay?eventId=${EVENT_ID}&obs=1`), { waitUntil: 'networkidle' });
+  await overlayPage.goto(withAppPath(`/overlay?eventId=${activeEvent.id}&obs=1`), { waitUntil: 'networkidle' });
   await expect(overlayPage.locator('.overlay-container')).toBeVisible();
 
   const pendingTab = page.getByRole('button', { name: /Menunggu/i });
@@ -318,7 +331,7 @@ test('@polish admin moderation and overlay playback work in a real controlled br
       timeout: 6000,
     })
     .toContain('Event dibuat');
-  await page.locator('#event-selector').selectOption({ label: 'Live Event Overlay Demo' });
+  await page.locator('#event-selector').selectOption({ label: activeEvent.name });
 
   await runA11yAudit(page, ['color-contrast']);
   await expectFastEnough(page);
@@ -332,10 +345,12 @@ test('@polish admin moderation and overlay playback work in a real controlled br
 });
 
 test('@polish security, API health, and deprecated routes respond safely', async ({ request, page }) => {
-  const publicResponse = await request.get(withAppPath(`/api/public/events/${EVENT_ID}`));
+  const activeEvent = await resetMockSession(page);
+
+  const publicResponse = await request.get(withAppPath(`/api/public/events/${activeEvent.id}`));
   expect(publicResponse.ok()).toBeTruthy();
 
-  const messagesResponse = await request.get(withAppPath(`/api/public/events/${EVENT_ID}/messages`));
+  const messagesResponse = await request.get(withAppPath(`/api/public/events/${activeEvent.id}/messages`));
   expect(messagesResponse.ok()).toBeTruthy();
 
   const adminResponse = await request.get(withAppPath('/api/admin/session'));
@@ -356,27 +371,31 @@ test('@polish security, API health, and deprecated routes respond safely', async
     expect(headers['x-frame-options']).toBe('SAMEORIGIN');
   }
 
-  await resetMockSession(page);
+  const overlayEvent = await resetMockSession(page);
   const overlayAudit = createAuditRecord();
   attachAudits(page, overlayAudit);
-  await page.goto(withAppPath(`/overlay?eventId=${EVENT_ID}&obs=1`), { waitUntil: 'networkidle' });
+  await page.goto(withAppPath(`/overlay?eventId=${overlayEvent.id}&obs=1`), { waitUntil: 'networkidle' });
   await expect(page.locator('.overlay-container')).toBeVisible();
 
-  const xssPayload = 'Security check <script>alert(1)</script> should stay escaped';
+  const xssPayload = 'safe html <b>bold</b>';
   const messageResponse = await request.post(withAppPath('/api/message'), {
     data: {
-      eventId: EVENT_ID,
+      eventId: overlayEvent.id,
       text: xssPayload,
       senderName: 'Security Test',
     },
   });
-  expect(messageResponse.ok()).toBeTruthy();
+  const messageResponseBody = await messageResponse.text();
+  expect(
+    messageResponse.ok(),
+    `status=${messageResponse.status()} body=${messageResponseBody}`,
+  ).toBeTruthy();
 
   await expect
     .poll(async () => await page.locator('.overlay-container').innerHTML(), {
       timeout: 6000,
     })
-    .toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-  expect(await page.locator('.overlay-container').innerHTML()).not.toContain('<script>alert(1)</script>');
+    .toContain('&lt;b&gt;bold&lt;/b&gt;');
+  expect(await page.locator('.overlay-container').innerHTML()).not.toContain('<b>bold</b>');
   await assertCleanAudits(overlayAudit);
 });

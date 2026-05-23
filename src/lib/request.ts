@@ -29,6 +29,7 @@ export async function requestJson<T>(input: RequestInfo | URL, init: RequestInit
 
   const response = await fetch(withResolvedBasePath(input), {
     ...init,
+    cache: init.cache ?? 'no-store',
     credentials: 'same-origin',
     headers,
   });

@@ -8,6 +8,10 @@ import { createServiceRoleSupabaseClient } from '@/lib/supabase-server';
 
 export const dynamic = 'force-dynamic';
 
+function isNoRowsFoundError(error: { message?: string } | null | undefined) {
+  return error?.message === 'No rows found';
+}
+
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -30,6 +34,10 @@ export async function GET(
     if (error) {
       if (isMissingColumnError(error, 'events.overlay_cleared_at')) {
         return jsonError(getSchemaSyncMessage('events.overlay_cleared_at'), 500);
+      }
+
+      if (isNoRowsFoundError(error)) {
+        return jsonError('Event tidak ditemukan atau sudah berakhir', 404);
       }
 
       return jsonError(error.message, 500);

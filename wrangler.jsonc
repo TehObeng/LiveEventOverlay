@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": ".open-next/worker.js",
+  "name": "liveeventoverlay-fresh",
+  "account_id": "38fe837071a1edda07bf82f0e8c28348",
+  "compatibility_date": "2026-04-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "LIVE_DATA_BACKEND": "local",
+    "NEXT_PUBLIC_BASE_PATH": "",
+    "NEXT_PUBLIC_APP_URL": "https://eventdanel.site",
+    "NEXT_PUBLIC_E2E_MOCK_BACKEND": "1",
+    "E2E_USE_MOCK_BACKEND": "1",
+    "NEXT_PUBLIC_E2E_EVENT_ID": "a55de544-36db-4258-8a44-2bbcd4b899e6",
+    "E2E_EVENT_NAME": "Live Event Overlay Demo",
+    "LOCAL_ADMIN_EMAIL": "smdanel321@gmail.com"
+  },
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "images": {
+    "binding": "IMAGES"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "LIVE_DB_KV",
+      "id": "0f33d60c4cea41c79616dc08244dd768"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "eventdanel.site/*",
+      "zone_name": "eventdanel.site"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

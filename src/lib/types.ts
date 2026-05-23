@@ -209,3 +209,17 @@ export interface PublicMessagesResponse {
   nextSince: string | null;
   clearedAt: string | null;
 }
+
+export type PublicRealtimeEvent =
+  | {
+      seq: number;
+      type: 'approved-message';
+      eventId: string;
+      message: PublicApprovedMessage;
+    }
+  | {
+      seq: number;
+      type: 'overlay-cleared';
+      eventId: string;
+      clearedAt: string | null;
+    };

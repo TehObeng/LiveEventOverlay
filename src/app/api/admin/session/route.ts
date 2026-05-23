@@ -33,12 +33,12 @@ export async function POST(request: NextRequest) {
   const password = typeof body?.password === 'string' ? body.password : '';
   const resetStore = body?.resetStore === true;
 
-  if (!validateMockLogin(email, password)) {
+  if (!(await validateMockLogin(email, password))) {
     return NextResponse.json({ error: 'Email atau password salah' }, { status: 401 });
   }
 
   if (resetStore) {
-    resetMockDatabase();
+    await resetMockDatabase();
   }
 
   return createMockSessionResponse({

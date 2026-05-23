@@ -39,6 +39,15 @@ const BLACKLIST_EXACT = [
   'whore', 'wh0re',
   'bastard', 'b4stard',
   'motherfucker',
+  'mierda', 'puta', 'puto', 'cabron', 'cabrón', 'coño', 'gilipollas',
+  'porra', 'caralho', 'cacete', 'otario', 'otário', 'viado',
+  'merde', 'pute', 'salope', 'connard', 'encule', 'enculé',
+  'scheisse', 'scheiße', 'hurensohn', 'fotze', 'arschloch',
+  'сука', 'блять', 'блядь', 'хуй', 'пизда', 'ебать', 'еблан',
+  'لعنة', 'قحبة', 'شرموطة', 'كلب', 'حمار',
+  'चूतिया', 'हरामी', 'कुत्ता', 'मादरचोद', 'बहनचोद',
+  '좆', '씨발', '병신', '개새끼',
+  'くそ', 'ちくしょう',
   'casino', 'porn', 'xxx', 'crypto', 'btc',
 ];
 
@@ -46,10 +55,22 @@ const BLACKLIST_SUBSTRING = [
   'ngentot', 'ngewe', 'ngesex', 'bokep',
   'jembut', 'pepek', 'titit',
   'pornhub', 'xvideos', 'xhamster',
-  'gofuckyourself', 'fuckyou', 'fuckyou', 'fucku', 'fukyou',
+  'gofuckyourself', 'fuckyou', 'fuckyou', 'fucku', 'fukyou', 'fuckyou', 'fckyou',
   'anjinglu', 'anjinglo', 'anjingkau',
   'suckmydick', 'eatshit',
-  '操你', '操你妈', '傻逼', '傻b', '妈的', '他妈的', '去死',
+  '操你', '操你妈', '傻逼', '傻b', '妈的', '他妈的', '去死', '草泥马', '王八蛋', '死全家',
+  'killyourself', 'killyourself', 'dropdead', 'pieceofshit', 'sonofabitch', 'fickyou',
+  'motherfucker', 'stupidbitch', 'dumbbitch', 'dirtywhore',
+  'bunuhdiri', 'bunuhkamu', 'perkosakamu', 'matikau', 'matilu',
+  '自杀', '杀了你', '强奸你', '滚你妈', '去你妈',
+  'malparido', 'hijodeputa', 'filhodaputa', 'vai se foder', 'vasefoder',
+  'putain', 'nique', 'ta gueule', 'tg', 'ferme ta gueule',
+  'hurensohn', 'fickdich', 'leckmich',
+  'пошелнахуй', 'идинахуй', 'сдохни', 'убейсебя',
+  'كساختك', 'يلعنك', 'روحانقلع', 'مت', 'اقتلنفسك',
+  'मरजा', 'मरजाओ', 'अपनीजानदे', 'खुदकोमारो',
+  '씨발놈', '꺼져', '죽어',
+  '死ね', 'قتل نفسك',
 ];
 
 const RISKY_WORDS = [
@@ -61,9 +82,68 @@ const RISKY_WORDS = [
   '垃圾', '笨蛋',
 ];
 
+const BLOCKED_TOKEN_SEQUENCES = [
+  ['fuck', 'you'],
+  ['fuck', 'u'],
+  ['fuk', 'you'],
+  ['fck', 'you'],
+  ['fuck', 'yourself'],
+  ['go', 'die'],
+  ['drop', 'dead'],
+  ['kill', 'yourself'],
+  ['kill', 'you'],
+  ['suck', 'my', 'dick'],
+  ['eat', 'shit'],
+  ['piece', 'of', 'shit'],
+  ['son', 'of', 'a', 'bitch'],
+  ['stupid', 'bitch'],
+  ['dumb', 'bitch'],
+  ['dirty', 'whore'],
+  ['bunuh', 'diri'],
+  ['bunuh', 'kamu'],
+  ['perkosa', 'kamu'],
+  ['mati', 'kau'],
+  ['go', 'kill', 'yourself'],
+  ['hijo', 'de', 'puta'],
+  ['vai', 'se', 'foder'],
+  ['ta', 'gueule'],
+  ['ferme', 'ta', 'gueule'],
+  ['иди', 'нахуй'],
+  ['пошел', 'нахуй'],
+  ['اقتل', 'نفسك'],
+  ['खुद', 'को', 'मारो'],
+];
+
+const BLOCKED_COMPACT_FRAGMENTS = [
+  'fuckyou',
+  'fckyou',
+  'fukyou',
+  'fickyou',
+  'gofuckyourself',
+  'fuckyourself',
+  'killyourself',
+  'suckmydick',
+  'eatshit',
+  'pieceofshit',
+  'sonofabitch',
+  'stupidbitch',
+  'dumbbitch',
+  'dirtywhore',
+  'bunuhdiri',
+  'bunuhkamu',
+  'perkosakamu',
+  'hijodeputa',
+  'vasefoder',
+  'fickdich',
+  'пошелнахуй',
+  'идинахуй',
+  'убейсебя',
+];
+
 const ZERO_WIDTH_AND_BIDI = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const COMBINING_MARKS = /\p{Mark}+/gu;
 const NON_ALPHANUMERIC = /[^\p{Letter}\p{Number}]+/gu;
+const RAW_ESCAPE_SEQUENCE = /(%u[0-9a-f]{4}|%[0-9a-f]{2}|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|&#x?[0-9a-f]{1,7};?)/iu;
 
 const CONFUSABLE_CHARACTER_MAP: Record<string, string> = {
   '@': 'a',
@@ -73,8 +153,6 @@ const CONFUSABLE_CHARACTER_MAP: Record<string, string> = {
   '¥': 'y',
   '0': 'o',
   '1': 'i',
-  '!': 'i',
-  '|': 'i',
   '3': 'e',
   '4': 'a',
   '5': 's',
@@ -126,6 +204,54 @@ function normalizeFullWidthToAscii(text: string) {
 
 function canonicalizeCharacters(text: string) {
   return Array.from(text, (character) => CONFUSABLE_CHARACTER_MAP[character] || character).join('');
+}
+
+function decodeHtmlEntities(text: string) {
+  return text
+    .replace(/&#x([0-9a-f]{1,6});?/giu, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#([0-9]{1,7});?/g, (_, decimal: string) =>
+      String.fromCodePoint(Number.parseInt(decimal, 10)),
+    );
+}
+
+function decodeEscapedUnicode(text: string) {
+  return text
+    .replace(/%u([0-9a-f]{4})/giu, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    .replace(/\\u([0-9a-f]{4})/giu, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    .replace(/\\x([0-9a-f]{2})/giu, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
+}
+
+function safeDecodeUriComponent(text: string) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function expandTextVariants(text: string) {
+  const variants = new Set<string>([text]);
+  let current = text;
+
+  for (let index = 0; index < 3; index += 1) {
+    const next = safeDecodeUriComponent(decodeEscapedUnicode(decodeHtmlEntities(current)));
+    if (!next || variants.has(next)) {
+      break;
+    }
+
+    variants.add(next);
+    current = next;
+  }
+
+  return [...variants];
 }
 
 function normalizeUnicode(text: string) {
@@ -228,7 +354,13 @@ function isApproximateTokenMatch(token: string, candidate: string) {
     return true;
   }
 
-  if (!token || !candidate || token[0] !== candidate[0]) {
+  if (
+    !token ||
+    !candidate ||
+    candidate.length < 4 ||
+    token[0] !== candidate[0] ||
+    token[token.length - 1] !== candidate[candidate.length - 1]
+  ) {
     return false;
   }
 
@@ -243,15 +375,17 @@ function isApproximateTokenMatch(token: string, candidate: string) {
 
 function containsBlockedWord(forms: MatchForms): boolean {
   for (const word of BLACKLIST_EXACT) {
-    if (forms.tokens.includes(word)) {
+    const normalizedWord = normalizeUnicode(word);
+
+    if (forms.tokens.includes(normalizedWord)) {
       return true;
     }
 
-    if (buildSeparatedWordPattern(word).test(forms.canonical)) {
+    if (buildSeparatedWordPattern(normalizedWord).test(forms.canonical)) {
       return true;
     }
 
-    if (forms.tokens.some((token) => token.length >= 3 && isApproximateTokenMatch(token, word))) {
+    if (forms.tokens.some((token) => token.length >= 3 && isApproximateTokenMatch(token, normalizedWord))) {
       return true;
     }
   }
@@ -270,17 +404,41 @@ function containsBlockedWord(forms: MatchForms): boolean {
   return false;
 }
 
+function containsBlockedSequence(forms: MatchForms): boolean {
+  for (const sequence of BLOCKED_TOKEN_SEQUENCES) {
+    const joined = sequence.join(' ');
+    if (forms.spaced.includes(joined)) {
+      return true;
+    }
+  }
+
+  for (const fragment of BLOCKED_COMPACT_FRAGMENTS) {
+    const normalizedFragment = normalizeUnicode(fragment).replace(NON_ALPHANUMERIC, '');
+    const collapsedFragment = collapseRepeatedCharacters(normalizedFragment, 1);
+    if (
+      forms.compact.includes(normalizedFragment) ||
+      forms.compactCollapsed.includes(collapsedFragment)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function containsRiskyWord(forms: MatchForms): boolean {
   for (const word of RISKY_WORDS) {
-    if (forms.tokens.includes(word)) {
+    const normalizedWord = normalizeUnicode(word);
+
+    if (forms.tokens.includes(normalizedWord)) {
       return true;
     }
 
-    if (buildSeparatedWordPattern(word).test(forms.canonical)) {
+    if (buildSeparatedWordPattern(normalizedWord).test(forms.canonical)) {
       return true;
     }
 
-    if (forms.tokens.some((token) => token.length >= 3 && isApproximateTokenMatch(token, word))) {
+    if (forms.tokens.some((token) => token.length >= 3 && isApproximateTokenMatch(token, normalizedWord))) {
       return true;
     }
   }
@@ -294,17 +452,23 @@ export function buildModerationFingerprint(text: string) {
 
 export function basicFilterIntelligence(message: string, maxLength: number = 100): FilterResult {
   const trimmed = message.trim();
-  const forms = getMatchForms(trimmed);
 
   if (trimmed.length > maxLength || trimmed.length < 2) {
     return { ok: false, riskLevel: 'blocked', reason: 'length' };
   }
 
-  if (containsBlockedWord(forms)) {
+  if (ZERO_WIDTH_AND_BIDI.test(trimmed) || RAW_ESCAPE_SEQUENCE.test(trimmed)) {
     return { ok: false, riskLevel: 'blocked', reason: 'blacklist' };
   }
 
-  if (/https?:\/\/|www\.|\.\s*(com|net|id|org|io|co)\b/i.test(trimmed)) {
+  const variantForms = expandTextVariants(trimmed).map((variant) => getMatchForms(variant));
+  const forms = variantForms[0];
+
+  if (variantForms.some((entry) => containsBlockedWord(entry) || containsBlockedSequence(entry))) {
+    return { ok: false, riskLevel: 'blocked', reason: 'blacklist' };
+  }
+
+  if (expandTextVariants(trimmed).some((variant) => /https?:\/\/|www\.|\.\s*(com|net|id|org|io|co)\b/i.test(variant))) {
     return { ok: false, riskLevel: 'blocked', reason: 'link' };
   }
 
@@ -325,7 +489,7 @@ export function basicFilterIntelligence(message: string, maxLength: number = 100
 
   let isRisky = false;
 
-  if (containsRiskyWord(forms)) {
+  if (variantForms.some((entry) => containsRiskyWord(entry))) {
     isRisky = true;
   }
 

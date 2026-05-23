@@ -93,4 +93,12 @@ export function discoverRoutes() {
   };
 }
 
-export const REQUIRED_PAGE_ROUTES = ['/', '/chat', '/overlay', '/admin', '/admin/login'];
+export const REQUIRED_PAGE_ROUTES = [
+  '/',
+  '/chat',
+  '/overlay',
+  '/admin',
+  '/admin/login',
+  '/lucky-draw',
+  '/admin/lucky-draw',
+];

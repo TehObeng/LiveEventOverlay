@@ -18,6 +18,10 @@ function isValidIsoString(value: string) {
   return !Number.isNaN(new Date(value).getTime());
 }
 
+function isNoRowsFoundError(error: { message?: string } | null | undefined) {
+  return error?.message === 'No rows found';
+}
+
 const PAGE_SIZE = 50;
 
 export async function GET(
@@ -75,6 +79,10 @@ export async function GET(
     if (eventResult.error) {
       if (isMissingColumnError(eventResult.error, 'events.overlay_cleared_at')) {
         return jsonError(getSchemaSyncMessage('events.overlay_cleared_at'), 500);
+      }
+
+      if (isNoRowsFoundError(eventResult.error)) {
+        return jsonError('Event tidak ditemukan atau sudah berakhir', 404);
       }
 
       return jsonError(eventResult.error.message, 500);

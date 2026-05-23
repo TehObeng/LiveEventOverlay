@@ -7,6 +7,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "wrangler dev",
+    "cf:deploy": "opennextjs-cloudflare deploy",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint src tests playwright.config.ts next.config.ts",
     "type-check": "tsc --noEmit",
     "check:schema": "node scripts/check-supabase-schema.mjs",
@@ -19,7 +23,7 @@
   "dependencies": {
     "@supabase/ssr": "^0.9.0",
     "@supabase/supabase-js": "^2.99.3",
-    "next": "16.2.1",
+    "next": "16.2.3",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
@@ -27,7 +31,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.11.1",
-    "@next/env": "^16.2.1",
+    "@next/env": "16.2.3",
+    "@opennextjs/cloudflare": "^1.19.1",
     "@playwright/test": "^1.58.2",
     "@types/node": "^20",
     "@types/qrcode": "^1.5.6",
@@ -35,10 +40,11 @@
     "@types/react-dom": "^19",
     "@types/uuid": "^10.0.0",
     "eslint": "^9",
-    "eslint-config-next": "16.2.1",
+    "eslint-config-next": "16.2.3",
     "lighthouse": "^13.0.3",
     "playwright": "^1.58.2",
     "tsx": "^4.20.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.83.0"
   }
 }

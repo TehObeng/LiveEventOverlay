@@ -3,7 +3,9 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { NextResponse } from 'next/server';
+import { toPublicApprovedMessage } from '@/lib/public';
 import { DEFAULT_OVERLAY_CONFIG, EventData, Message, SiteContent } from '@/lib/types';
 import {
   DEFAULT_E2E_ADMIN_PASSWORD,
@@ -15,9 +17,11 @@ import {
 } from '@/lib/e2e-config';
 import { normalizeOverlayConfig } from '@/lib/public';
 import { ServiceRoleSupabaseClientLike } from '@/lib/supabase-like';
+import { PublicRealtimeEvent } from '@/lib/types';
 
 const MOCK_ADMIN_ID = '00000000-0000-4000-8000-000000000001';
 const STORE_FILE_PATH = path.join(process.cwd(), 'data', 'local-db.json');
+const KV_STORE_KEY = 'liveeventoverlay:mock-db';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 type TableName = 'events' | 'messages' | 'admin_users' | 'site_content';
@@ -44,6 +48,10 @@ type MockDatabaseState = {
   site_content: Array<{ key: string; content: SiteContent; updated_by: string | null }>;
 };
 
+type RealtimeEventPayload =
+  | Omit<Extract<PublicRealtimeEvent, { type: 'approved-message' }>, 'seq'>
+  | Omit<Extract<PublicRealtimeEvent, { type: 'overlay-cleared' }>, 'seq'>;
+
 type Filter =
   | { type: 'eq'; column: string; value: unknown }
   | { type: 'in'; column: string; value: unknown[] }
@@ -56,6 +64,89 @@ type OrderBy = {
 
 declare global {
   var __LIVE_CHAT_MOCK_DB__: MockDatabaseState | undefined;
+  var __LIVE_CHAT_MOCK_RT_SEQ__: number | undefined;
+  var __LIVE_CHAT_MOCK_RT_SUBSCRIBERS__:
+    | Map<string, Set<(event: PublicRealtimeEvent) => void>>
+    | undefined;
+}
+
+type KvLike = {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+};
+
+let defaultAdminPasswordHash: string | null = null;
+
+function getRealtimeSubscribers() {
+  if (!globalThis.__LIVE_CHAT_MOCK_RT_SUBSCRIBERS__) {
+    globalThis.__LIVE_CHAT_MOCK_RT_SUBSCRIBERS__ = new Map();
+  }
+
+  return globalThis.__LIVE_CHAT_MOCK_RT_SUBSCRIBERS__;
+}
+
+function nextRealtimeSequence() {
+  globalThis.__LIVE_CHAT_MOCK_RT_SEQ__ = (globalThis.__LIVE_CHAT_MOCK_RT_SEQ__ || 0) + 1;
+  return globalThis.__LIVE_CHAT_MOCK_RT_SEQ__;
+}
+
+function emitRealtimeEvent(event: RealtimeEventPayload) {
+  const subscribers = getRealtimeSubscribers().get(event.eventId);
+  if (!subscribers || subscribers.size === 0) {
+    return;
+  }
+
+  const payload = {
+    ...event,
+    seq: nextRealtimeSequence(),
+  } as PublicRealtimeEvent;
+
+  for (const subscriber of subscribers) {
+    subscriber(payload);
+  }
+}
+
+function emitStateChanges(previous: MockDatabaseState | undefined, next: MockDatabaseState) {
+  if (!previous) {
+    return;
+  }
+
+  const previousMessages = new Map(previous.messages.map((message) => [message.id, message]));
+  for (const message of next.messages) {
+    if (message.status !== 'approved' || !message.approved_at) {
+      continue;
+    }
+
+    const previousMessage = previousMessages.get(message.id);
+    if (
+      previousMessage?.status === 'approved' &&
+      previousMessage.approved_at === message.approved_at &&
+      previousMessage.text === message.text &&
+      previousMessage.sender_name === message.sender_name
+    ) {
+      continue;
+    }
+
+    emitRealtimeEvent({
+      type: 'approved-message',
+      eventId: message.event_id,
+      message: toPublicApprovedMessage(message),
+    });
+  }
+
+  const previousEvents = new Map(previous.events.map((event) => [event.id, event]));
+  for (const event of next.events) {
+    const previousEvent = previousEvents.get(event.id);
+    if (previousEvent?.overlay_cleared_at === event.overlay_cleared_at) {
+      continue;
+    }
+
+    emitRealtimeEvent({
+      type: 'overlay-cleared',
+      eventId: event.id,
+      clearedAt: event.overlay_cleared_at ?? null,
+    });
+  }
 }
 
 // Reserved built-in local super admin. Never remove this fallback account.
@@ -142,10 +233,28 @@ function cloneValue<T>(value: T): T {
   return structuredClone(value);
 }
 
+async function getLiveDbKv(): Promise<KvLike | null> {
+  try {
+    const context = await getCloudflareContext({ async: true });
+    const kv = (context.env as { LIVE_DB_KV?: KvLike }).LIVE_DB_KV;
+    return kv || null;
+  } catch {
+    return null;
+  }
+}
+
 function createPasswordHash(password: string) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${hash}`;
+}
+
+function getDefaultAdminPasswordHash() {
+  if (!defaultAdminPasswordHash) {
+    defaultAdminPasswordHash = createPasswordHash(getE2EAdminPassword());
+  }
+
+  return defaultAdminPasswordHash;
 }
 
 function verifyPassword(password: string, passwordHash: string) {
@@ -275,110 +384,153 @@ function ensureConfiguredAdmin(state: MockDatabaseState) {
   }
 }
 
-function persistState(state: MockDatabaseState) {
-  globalThis.__LIVE_CHAT_MOCK_DB__ = state;
+function normalizeStoredState(raw: Partial<MockDatabaseState>) {
+  const state = buildInitialState();
 
-  try {
-    mkdirSync(path.dirname(STORE_FILE_PATH), { recursive: true });
-    writeFileSync(STORE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8');
-  } catch (error) {
-    console.warn('Mock database persistence unavailable, falling back to in-memory state.', error);
+  if (Array.isArray(raw.events)) {
+    state.events = raw.events as EventData[];
   }
+
+  if (Array.isArray(raw.messages)) {
+    state.messages = raw.messages as Message[];
+  }
+
+  if (Array.isArray(raw.site_content)) {
+    state.site_content = raw.site_content as MockDatabaseState['site_content'];
+  }
+
+  if (Array.isArray(raw.admin_users)) {
+    state.admin_users = raw.admin_users
+      .map((admin) => {
+        if (
+          !admin ||
+          typeof admin.user_id !== 'string' ||
+          typeof admin.email !== 'string' ||
+          typeof admin.password_hash !== 'string'
+        ) {
+          return null;
+        }
+
+        return {
+          user_id: admin.user_id,
+          email: admin.email,
+          password_hash: admin.password_hash,
+          is_active: admin.is_active !== false,
+          role: admin.role === 'admin' ? 'admin' : 'admin',
+        };
+      })
+      .filter(
+        (
+          admin,
+        ): admin is {
+          user_id: string;
+          email: string;
+          password_hash: string;
+          is_active: boolean;
+          role: 'admin';
+        } => admin !== null,
+      );
+  }
+
+  ensureReservedSuperAdmin(state);
+  ensureConfiguredAdmin(state);
+
+  if (Array.isArray(raw.sessions)) {
+    state.sessions = raw.sessions.filter((session) => {
+      return (
+        session &&
+        typeof session.token === 'string' &&
+        typeof session.user_id === 'string' &&
+        typeof session.expires_at === 'string' &&
+        Date.parse(session.expires_at) > Date.now()
+      );
+    });
+  }
+
+  return state;
 }
 
-function loadStateFromDisk() {
+async function persistState(state: MockDatabaseState) {
+  const previousState = globalThis.__LIVE_CHAT_MOCK_DB__
+    ? cloneValue(globalThis.__LIVE_CHAT_MOCK_DB__)
+    : undefined;
+  globalThis.__LIVE_CHAT_MOCK_DB__ = state;
+
+  const kv = await getLiveDbKv();
+  if (kv) {
+    await kv.put(KV_STORE_KEY, JSON.stringify(state));
+  } else {
+    try {
+      mkdirSync(path.dirname(STORE_FILE_PATH), { recursive: true });
+      writeFileSync(STORE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8');
+    } catch (error) {
+      console.warn('Mock database persistence unavailable, falling back to in-memory state.', error);
+    }
+  }
+
+  emitStateChanges(previousState, state);
+}
+
+async function loadStateFromDisk() {
   if (!existsSync(STORE_FILE_PATH)) {
     const state = buildInitialState();
-    persistState(state);
+    await persistState(state);
     return state;
   }
 
   try {
     const raw = JSON.parse(readFileSync(STORE_FILE_PATH, 'utf8')) as Partial<MockDatabaseState>;
-    const state = buildInitialState();
-
-    if (Array.isArray(raw.events)) {
-      state.events = raw.events;
-    }
-
-    if (Array.isArray(raw.messages)) {
-      state.messages = raw.messages;
-    }
-
-    if (Array.isArray(raw.site_content)) {
-      state.site_content = raw.site_content;
-    }
-
-    if (Array.isArray(raw.admin_users)) {
-      state.admin_users = raw.admin_users
-        .map((admin) => {
-          if (
-            !admin ||
-            typeof admin.user_id !== 'string' ||
-            typeof admin.email !== 'string' ||
-            typeof admin.password_hash !== 'string'
-          ) {
-            return null;
-          }
-
-          return {
-            user_id: admin.user_id,
-            email: admin.email,
-            password_hash: admin.password_hash,
-            is_active: admin.is_active !== false,
-            role: admin.role === 'admin' ? 'admin' : 'admin',
-          };
-        })
-        .filter(
-          (
-            admin,
-          ): admin is {
-            user_id: string;
-            email: string;
-            password_hash: string;
-            is_active: boolean;
-            role: 'admin';
-          } => admin !== null,
-        );
-    }
-
-    ensureReservedSuperAdmin(state);
-    ensureConfiguredAdmin(state);
-
-    if (Array.isArray(raw.sessions)) {
-      state.sessions = raw.sessions.filter((session) => {
-        return (
-          session &&
-          typeof session.token === 'string' &&
-          typeof session.user_id === 'string' &&
-          typeof session.expires_at === 'string' &&
-          Date.parse(session.expires_at) > Date.now()
-        );
-      });
-    }
-
-    persistState(state);
+    const state = normalizeStoredState(raw);
+    await persistState(state);
     return state;
   } catch {
     const state = buildInitialState();
-    persistState(state);
+    await persistState(state);
     return state;
   }
 }
 
-function getState() {
-  if (!globalThis.__LIVE_CHAT_MOCK_DB__) {
-    globalThis.__LIVE_CHAT_MOCK_DB__ = loadStateFromDisk();
+async function loadStateFromKv() {
+  const kv = await getLiveDbKv();
+  if (!kv) {
+    return null;
   }
 
+  const raw = await kv.get(KV_STORE_KEY);
+  if (!raw) {
+    const state = buildInitialState();
+    await persistState(state);
+    return state;
+  }
+
+  try {
+    const state = normalizeStoredState(JSON.parse(raw) as Partial<MockDatabaseState>);
+    globalThis.__LIVE_CHAT_MOCK_DB__ = state;
+    return state;
+  } catch {
+    const state = buildInitialState();
+    await persistState(state);
+    return state;
+  }
+}
+
+async function getState() {
+  if (globalThis.__LIVE_CHAT_MOCK_DB__) {
+    return globalThis.__LIVE_CHAT_MOCK_DB__;
+  }
+
+  const kvState = await loadStateFromKv();
+  if (kvState) {
+    return kvState;
+  }
+
+  globalThis.__LIVE_CHAT_MOCK_DB__ = await loadStateFromDisk();
   return globalThis.__LIVE_CHAT_MOCK_DB__;
 }
 
-export function resetMockDatabase() {
+export async function resetMockDatabase() {
   globalThis.__LIVE_CHAT_MOCK_DB__ = buildInitialState();
-  ensureReservedSuperAdmin(globalThis.__LIVE_CHAT_MOCK_DB__);
-  ensureConfiguredAdmin(globalThis.__LIVE_CHAT_MOCK_DB__);
-  persistState(globalThis.__LIVE_CHAT_MOCK_DB__);
+  await persistState(globalThis.__LIVE_CHAT_MOCK_DB__);
   return cloneValue(globalThis.__LIVE_CHAT_MOCK_DB__);
 }
 
@@ -543,34 +695,34 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
     return this;
   }
 
-  private getTableRows(): unknown[] {
-    const state = getState();
+  private async getTableRows(): Promise<unknown[]> {
+    const state = await getState();
     return state[this.table] as unknown[];
   }
 
-  private setTableRows(nextRows: unknown[]) {
-    const state = getState();
+  private async setTableRows(nextRows: unknown[]) {
+    const state = await getState();
     if (this.table === 'events') {
       state.events = nextRows as EventData[];
-      persistState(state);
+      await persistState(state);
       return;
     }
     if (this.table === 'messages') {
       state.messages = nextRows as Message[];
-      persistState(state);
+      await persistState(state);
       return;
     }
     if (this.table === 'admin_users') {
       state.admin_users = nextRows as MockDatabaseState['admin_users'];
-      persistState(state);
+      await persistState(state);
       return;
     }
     state.site_content = nextRows as MockDatabaseState['site_content'];
-    persistState(state);
+    await persistState(state);
   }
 
-  private executeSelect() {
-    let rows = applyFilters(this.getTableRows() as Record<string, unknown>[], this.filters);
+  private async executeSelect() {
+    let rows = applyFilters((await this.getTableRows()) as Record<string, unknown>[], this.filters);
 
     if (this.orderBy) {
       const { column, ascending } = this.orderBy;
@@ -606,16 +758,16 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
       : { data: null, error: { message: 'No rows found' } };
   }
 
-  private executeInsert() {
+  private async executeInsert() {
     const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
     let nextRows: unknown[];
-    const currentRows = [...this.getTableRows()] as Record<string, unknown>[];
+    const currentRows = [...(await this.getTableRows())] as Record<string, unknown>[];
     if (this.table === 'events') {
       nextRows = rows.map((row) => createEventRecord(row as Record<string, unknown>));
-      this.setTableRows([...currentRows, ...nextRows]);
+      await this.setTableRows([...currentRows, ...nextRows]);
     } else if (this.table === 'messages') {
       nextRows = rows.map((row) => createMessageRecord(row as Record<string, unknown>));
-      this.setTableRows([...currentRows, ...nextRows]);
+      await this.setTableRows([...currentRows, ...nextRows]);
     } else if (this.table === 'site_content') {
       const incoming = rows.map((row) => row as Record<string, unknown>);
       for (const item of incoming) {
@@ -632,10 +784,10 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
         }
       }
       nextRows = incoming;
-      this.setTableRows(currentRows);
+      await this.setTableRows(currentRows);
     } else {
       nextRows = rows.map((row) => row as Record<string, unknown>);
-      this.setTableRows([...currentRows, ...nextRows]);
+      await this.setTableRows([...currentRows, ...nextRows]);
     }
 
     if (this.selection === '*' || this.selection) {
@@ -661,8 +813,8 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
     };
   }
 
-  private executeUpdate() {
-    const rows = [...this.getTableRows()] as Record<string, unknown>[];
+  private async executeUpdate() {
+    const rows = [...(await this.getTableRows())] as Record<string, unknown>[];
     const matches = applyFilters(rows, this.filters);
     const updatePayload = (this.payload ?? {}) as Record<string, unknown>;
     const updatedIds = new Set(matches.map((row) => String(row.id)));
@@ -689,7 +841,7 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
       return nextRow;
     });
 
-    this.setTableRows(nextRows as unknown[]);
+    await this.setTableRows(nextRows as unknown[]);
 
     if (this.selection === '*' || this.selection) {
       const selected = nextRows
@@ -714,28 +866,28 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
     };
   }
 
-  private executeDelete() {
-    const rows = [...this.getTableRows()] as Record<string, unknown>[];
+  private async executeDelete() {
+    const rows = [...(await this.getTableRows())] as Record<string, unknown>[];
     const matches = applyFilters(rows, this.filters);
     const matchIds = new Set(matches.map((row) => String(row.id)));
     const nextRows = rows.filter((row) => !matchIds.has(String(row.id)));
-    this.setTableRows(nextRows as unknown[]);
+    await this.setTableRows(nextRows as unknown[]);
     return {
       data: null,
       error: null,
     };
   }
 
-  private execute() {
+  private async execute() {
     switch (this.action) {
       case 'insert':
-        return this.executeInsert();
+        return await this.executeInsert();
       case 'update':
-        return this.executeUpdate();
+        return await this.executeUpdate();
       case 'delete':
-        return this.executeDelete();
+        return await this.executeDelete();
       default:
-        return this.executeSelect();
+        return await this.executeSelect();
     }
   }
 
@@ -756,6 +908,28 @@ export function createMockServiceRoleClient(): ServiceRoleSupabaseClientLike {
     from(table: TableName) {
       return new MockQueryBuilder(table);
     },
+  };
+}
+
+export function subscribeToMockRealtimeEvents(
+  eventId: string,
+  listener: (event: PublicRealtimeEvent) => void,
+) {
+  const subscribers = getRealtimeSubscribers();
+  const listeners = subscribers.get(eventId) || new Set<(event: PublicRealtimeEvent) => void>();
+  listeners.add(listener);
+  subscribers.set(eventId, listeners);
+
+  return () => {
+    const current = subscribers.get(eventId);
+    if (!current) {
+      return;
+    }
+
+    current.delete(listener);
+    if (current.size === 0) {
+      subscribers.delete(eventId);
+    }
   };
 }
 
@@ -808,9 +982,10 @@ export function clearMockSessionResponse(cookieValue: string | undefined, payloa
   return response;
 }
 
-export function validateMockLogin(email: string, password: string) {
+export async function validateMockLogin(email: string, password: string) {
   const normalizedEmail = email.trim().toLowerCase();
-  const admin = getState().admin_users.find((item) => item.email.toLowerCase() === normalizedEmail && item.is_active);
+  const state = await getState();
+  const admin = state.admin_users.find((item) => item.email.toLowerCase() === normalizedEmail && item.is_active);
 
   if (!admin) {
     return false;
