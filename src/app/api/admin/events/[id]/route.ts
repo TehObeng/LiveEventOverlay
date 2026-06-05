@@ -80,6 +80,10 @@ export async function PATCH(
       updates.auto_approve = body.auto_approve;
     }
 
+    if (typeof body.wishing_wall_enabled === 'boolean') {
+      updates.wishing_wall_enabled = body.wishing_wall_enabled;
+    }
+
     if (Object.keys(updates).length === 0) {
       return jsonError('Tidak ada perubahan yang dikirim');
     }

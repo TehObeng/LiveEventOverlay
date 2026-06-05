@@ -195,6 +195,18 @@ test('@polish route discovery includes every required page and admin/api surface
   expect(routes.api).toContain('/api/admin/messages/[id]/reject');
   expect(routes.api).toContain('/api/public/events/[id]');
   expect(routes.api).toContain('/api/public/events/[id]/messages');
+  expect(routes.api).toContain('/api/wish');
+  expect(routes.api).toContain('/api/public/events/[id]/wishes');
+  expect(routes.api).toContain('/api/public/events/[id]/wishes/stream');
+  expect(routes.api).toContain('/api/public/wishing-wall-outputs/[outputId]');
+  expect(routes.api).toContain('/api/admin/events/[id]/wishes');
+  expect(routes.api).toContain('/api/admin/events/[id]/wishes/bulk');
+  expect(routes.api).toContain('/api/admin/events/[id]/wishing-wall-outputs');
+  expect(routes.api).toContain('/api/admin/events/[id]/clear-wall');
+  expect(routes.api).toContain('/api/admin/wishes/[id]');
+  expect(routes.api).toContain('/api/admin/wishes/[id]/approve');
+  expect(routes.api).toContain('/api/admin/wishes/[id]/reject');
+  expect(routes.api).toContain('/api/admin/wishing-wall-outputs/[outputId]');
 });
 
 test('@polish public pages render cleanly across desktop and mobile', async ({ browser }) => {
@@ -203,7 +215,7 @@ test('@polish public pages render cleanly across desktop and mobile', async ({ b
   const page = await context.newPage();
   attachAudits(page, audit);
 
-  await page.goto(withAppPath('/'), { waitUntil: 'networkidle' });
+  await page.goto(withAppPath('/'), { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: /Create a moderated live chat wall for your event in minutes\./i })).toBeVisible();
   await expectFastEnough(page);
   await runA11yAudit(page, ['color-contrast']);
@@ -215,7 +227,7 @@ test('@polish public pages render cleanly across desktop and mobile', async ({ b
   const activeEvent = await resetMockSession(page);
 
   await page.setViewportSize(devices['iPhone 13'].viewport);
-  await page.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'networkidle' });
+  await page.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: new RegExp(activeEvent.name, 'i') })).toBeVisible();
   await page.getByLabel('Nama kamu').fill('Danel');
   await page.locator('#message-input').fill('Pesan mobile dari Playwright');
@@ -248,7 +260,7 @@ test('@polish admin moderation and overlay playback work in a real controlled br
 
   const activeEvent = await resetMockSession(page);
 
-  await page.goto(withAppPath('/admin'), { waitUntil: 'networkidle' });
+  await page.goto(withAppPath('/admin'), { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: /Admin Panel/i })).toBeVisible();
   await page.locator('#event-selector').selectOption(activeEvent.id);
   const autoApproveToggle = page.locator('#auto-approve-toggle');
@@ -258,14 +270,14 @@ test('@polish admin moderation and overlay playback work in a real controlled br
     await expect(page.getByText(/Pengaturan tersimpan/i)).toBeVisible();
   }
 
-  await publicPage.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'networkidle' });
+  await publicPage.goto(withAppPath(`/chat?eventId=${activeEvent.id}`), { waitUntil: 'domcontentloaded' });
   await publicPage.getByLabel('Nama kamu').fill('Playwright User');
   await publicPage.locator('#message-input').fill('Pesan pending untuk moderasi');
   await publicPage.locator('#submit-button').click();
   await expect(publicPage.locator('#submit-button')).toContainText(/Tunggu/i);
   await expect(publicPage.locator('#message-input')).toHaveValue('');
 
-  await overlayPage.goto(withAppPath(`/overlay?eventId=${activeEvent.id}&obs=1`), { waitUntil: 'networkidle' });
+  await overlayPage.goto(withAppPath(`/overlay?eventId=${activeEvent.id}&obs=1`), { waitUntil: 'domcontentloaded' });
   await expect(overlayPage.locator('.overlay-container')).toBeVisible();
 
   const pendingTab = page.getByRole('button', { name: /Menunggu/i });
@@ -374,7 +386,7 @@ test('@polish security, API health, and deprecated routes respond safely', async
   const overlayEvent = await resetMockSession(page);
   const overlayAudit = createAuditRecord();
   attachAudits(page, overlayAudit);
-  await page.goto(withAppPath(`/overlay?eventId=${overlayEvent.id}&obs=1`), { waitUntil: 'networkidle' });
+  await page.goto(withAppPath(`/overlay?eventId=${overlayEvent.id}&obs=1`), { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.overlay-container')).toBeVisible();
 
   const xssPayload = 'safe html <b>bold</b>';

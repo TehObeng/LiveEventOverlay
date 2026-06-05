@@ -4,11 +4,16 @@ import {
   AdminEventsResponse,
   AdminMessagesResponse,
   AdminSessionResponse,
+  AdminWishesResponse,
+  AdminWishingWallOutputResponse,
+  AdminWishingWallOutputsResponse,
   Message,
   OverlayConfig,
   SuccessResponse,
   SiteContent,
   SiteContentResponse,
+  Wish,
+  WishingWallOutput,
 } from './types';
 import { requestJson } from './request';
 
@@ -18,6 +23,14 @@ function eventPath(eventId: string) {
 
 function messagePath(messageId: string) {
   return `/api/admin/messages/${encodeURIComponent(messageId)}`;
+}
+
+function wishPath(wishId: string) {
+  return `/api/admin/wishes/${encodeURIComponent(wishId)}`;
+}
+
+function outputPath(outputId: string) {
+  return `/api/admin/wishing-wall-outputs/${encodeURIComponent(outputId)}`;
 }
 
 export function fetchAdminSession() {
@@ -45,6 +58,7 @@ export async function updateAdminEvent(eventId: string, input: {
   date?: string | null;
   overlay_config?: OverlayConfig;
   auto_approve?: boolean;
+  wishing_wall_enabled?: boolean;
 }) {
   const data = await requestJson<AdminEventResponse>(eventPath(eventId), {
     method: 'PATCH',
@@ -114,6 +128,85 @@ export function sendAdminTestMessage(eventId: string) {
 
 export function clearAdminOverlay(eventId: string) {
   return requestJson<SuccessResponse>(`${eventPath(eventId)}/clear`, {
+    method: 'POST',
+  });
+}
+
+
+export async function fetchAdminWishes(eventId: string) {
+  const data = await requestJson<AdminWishesResponse>(`${eventPath(eventId)}/wishes`);
+  return data.wishes;
+}
+
+export function approveWish(wishId: string) {
+  return requestJson<SuccessResponse>(`${wishPath(wishId)}/approve`, {
+    method: 'POST',
+  });
+}
+
+export function rejectWish(wishId: string) {
+  return requestJson<SuccessResponse>(`${wishPath(wishId)}/reject`, {
+    method: 'POST',
+  });
+}
+
+export function editWish(wishId: string, input: Partial<Pick<Wish, 'text' | 'sender_name'>>) {
+  return requestJson<SuccessResponse>(wishPath(wishId), {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteWish(wishId: string) {
+  return requestJson<SuccessResponse>(wishPath(wishId), {
+    method: 'DELETE',
+  });
+}
+
+export function bulkWishAction(eventId: string, input: {
+  action: AdminBulkMessageAction;
+  ids: string[];
+}) {
+  return requestJson<SuccessResponse>(`${eventPath(eventId)}/wishes/bulk`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function fetchAdminOutputs(eventId: string) {
+  const data = await requestJson<AdminWishingWallOutputsResponse>(`${eventPath(eventId)}/wishing-wall-outputs`);
+  return data.outputs;
+}
+
+export async function createOutput(eventId: string, input: Omit<WishingWallOutput, 'id' | 'event_id' | 'created_at' | 'updated_at'>) {
+  const data = await requestJson<AdminWishingWallOutputResponse>(`${eventPath(eventId)}/wishing-wall-outputs`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data.output;
+}
+
+export async function fetchOutput(outputId: string) {
+  const data = await requestJson<AdminWishingWallOutputResponse>(outputPath(outputId));
+  return data.output;
+}
+
+export async function updateOutput(outputId: string, input: Partial<Omit<WishingWallOutput, 'id' | 'event_id' | 'created_at' | 'updated_at'>>) {
+  const data = await requestJson<AdminWishingWallOutputResponse>(outputPath(outputId), {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+  return data.output;
+}
+
+export function deleteOutput(outputId: string) {
+  return requestJson<SuccessResponse>(outputPath(outputId), {
+    method: 'DELETE',
+  });
+}
+
+export function clearWishWall(eventId: string) {
+  return requestJson<SuccessResponse>(`${eventPath(eventId)}/clear-wall`, {
     method: 'POST',
   });
 }

@@ -96,7 +96,9 @@ export function discoverRoutes() {
 export const REQUIRED_PAGE_ROUTES = [
   '/',
   '/chat',
+  '/wish',
   '/overlay',
+  '/wish-overlay',
   '/admin',
   '/admin/login',
   '/lucky-draw',

@@ -694,6 +694,7 @@ export default function OverlayClient({ eventId, obsMode }: OverlayClientProps) 
         }}
       >
         <div
+          className="overlay-container"
           style={{
             position: 'fixed',
             left: 24,

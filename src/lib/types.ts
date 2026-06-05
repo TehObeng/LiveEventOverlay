@@ -60,6 +60,8 @@ export interface EventData {
   is_active: boolean;
   created_at: string;
   overlay_cleared_at: string | null;
+  wishing_wall_enabled: boolean;
+  wishing_wall_cleared_at: string | null;
 }
 
 export interface Message {
@@ -91,6 +93,8 @@ export interface PublicEventData {
   overlay_config: OverlayConfig;
   is_active: boolean;
   overlay_cleared_at: string | null;
+  wishing_wall_enabled: boolean;
+  wishing_wall_cleared_at: string | null;
 }
 
 export interface PublicApprovedMessage {
@@ -223,3 +227,92 @@ export type PublicRealtimeEvent =
       eventId: string;
       clearedAt: string | null;
     };
+
+// ============================================
+// Wishing Wall types
+// ============================================
+
+export interface Wish {
+  id: string;
+  event_id: string;
+  text: string;
+  sender_name: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  ip_hash: string | null;
+  is_banned: boolean;
+  created_at: string;
+  approved_at: string | null;
+  approved_by: string | null;
+}
+
+export interface WishingWallOutput {
+  id: string;
+  event_id: string;
+  name: string;
+  width: number;
+  height: number;
+  max_visible_wishes: number;
+  card_min_width: number;
+  card_max_width: number;
+  font_size: number;
+  text_color: string;
+  card_bg_color: string;
+  card_bg_opacity: number;
+  accent_color: string;
+  animation_intensity: number;
+  font_family: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const DEFAULT_WISHING_WALL_OUTPUT: Omit<WishingWallOutput, 'id' | 'event_id' | 'created_at' | 'updated_at' | 'name'> = {
+  width: 1920,
+  height: 1080,
+  max_visible_wishes: 30,
+  card_min_width: 220,
+  card_max_width: 360,
+  font_size: 22,
+  text_color: '#FFFFFF',
+  card_bg_color: '#1f2937',
+  card_bg_opacity: 0.85,
+  accent_color: '#f472b6',
+  animation_intensity: 0.5,
+  font_family: 'Arial',
+};
+
+export interface PublicWish {
+  id: string;
+  text: string;
+  sender_name: string | null;
+  approved_at: string | null;
+}
+
+export type PublicWishingWallOutput = Omit<WishingWallOutput, 'created_at' | 'updated_at'>;
+
+export type PublicWishRealtimeEvent =
+  | { seq: number; type: 'approved-wish'; eventId: string; wish: PublicWish }
+  | { seq: number; type: 'rejected-wish'; eventId: string; wishId: string }
+  | { seq: number; type: 'wall-cleared'; eventId: string; clearedAt: string | null }
+  | { seq: number; type: 'output-config-updated'; outputId: string; output: PublicWishingWallOutput };
+
+export interface PublicWishesResponse {
+  wishes: PublicWish[];
+  nextSince: string | null;
+  clearedAt: string | null;
+}
+
+export interface AdminWishesResponse {
+  wishes: Wish[];
+}
+
+export interface PublicWishingWallOutputResponse {
+  output: PublicWishingWallOutput;
+}
+
+export interface AdminWishingWallOutputResponse {
+  output: WishingWallOutput;
+}
+
+export interface AdminWishingWallOutputsResponse {
+  outputs: WishingWallOutput[];
+}

@@ -76,6 +76,7 @@ export default defineConfig({
           NEXT_PUBLIC_APP_URL: appBaseURL,
           NEXT_PUBLIC_E2E_MOCK_BACKEND: process.env.NEXT_PUBLIC_E2E_MOCK_BACKEND || '1',
           E2E_USE_MOCK_BACKEND: process.env.E2E_USE_MOCK_BACKEND || '1',
+          MOCK_BACKEND_STORE_NAMESPACE: process.env.MOCK_BACKEND_STORE_NAMESPACE || 'playwright',
           PLAYWRIGHT: '1',
         },
       }

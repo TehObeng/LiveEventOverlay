@@ -15,7 +15,7 @@
     "type-check": "tsc --noEmit",
     "check:schema": "node scripts/check-supabase-schema.mjs",
     "backfill:moderation": "node scripts/backfill-moderation-memory.mjs",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --conditions react-server --import tsx --test tests/*.test.ts",
     "test:e2e": "playwright test",
     "test:polish": "playwright test --grep @polish",
     "show-report": "playwright show-report"
@@ -27,6 +27,7 @@
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "server-only": "^0.0.1",
     "uuid": "^13.0.0"
   },
   "devDependencies": {

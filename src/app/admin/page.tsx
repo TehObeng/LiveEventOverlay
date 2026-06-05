@@ -36,6 +36,7 @@ import { DEFAULT_SITE_CONTENT, normalizeSiteContent } from '@/lib/site-content';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
 import { EventModals } from '@/components/admin/EventModals';
 import { MessagePanel } from '@/components/admin/MessagePanel';
+import { WishingWallPanel } from '@/components/admin/WishingWallPanel';
 
 function getErrorMessage(error: unknown, fallback = 'Terjadi kesalahan') {
   return error instanceof Error ? error.message : fallback;
@@ -99,6 +100,7 @@ export default function AdminPage() {
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [adminMode, setAdminMode] = useState<'messages' | 'wishes'>('messages');
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -743,6 +745,10 @@ export default function AdminPage() {
 
   const selectedEventName = selectedEvent?.name || 'event ini';
 
+  const handleWishingWallEventUpdated = useCallback((updatedEvent: EventData) => {
+    setEvents((previous) => previous.map((event) => (event.id === updatedEvent.id ? updatedEvent : event)));
+  }, []);
+
   if (configError) {
     return (
       <div className="login-page">
@@ -811,35 +817,56 @@ export default function AdminPage() {
             </div>
           </div>
         ) : (
-          <MessagePanel
-            messages={messages}
-            activeTab={activeTab}
-            loading={messagesLoading}
-            editingId={editingId}
-            editText={editText}
-            pendingAction={pendingAction}
-            onTabChange={setActiveTab}
-            onEditTextChange={setEditText}
-            onStartEdit={(message) => {
-              setEditingId(message.id);
-              setEditText(message.text);
-            }}
-            onCancelEdit={() => {
-              setEditingId(null);
-              setEditText('');
-            }}
-            onSaveEdit={handleSaveEdit}
-            onApprove={handleApprove}
-            onReject={handleReject}
-            onDelete={handleDeleteMessage}
-            onBan={handleBan}
-            onBulkApprove={handleBulkApprove}
-            onBulkReject={handleBulkReject}
-            onBulkDelete={handleBulkDelete}
-            onSendTestMessage={handleSendTestMessage}
-            onClearScreen={handleClearScreen}
-            onExportCsv={handleExportCSV}
-          />
+          <>
+            <div className="admin-main" style={{ gridColumn: '1 / -1', paddingBottom: 0 }}>
+              <div className="tabs" style={{ marginBottom: 16 }}>
+                <button className={`tab ${adminMode === 'messages' ? 'active' : ''}`} onClick={() => setAdminMode('messages')}>
+                  Live Chat
+                </button>
+                <button className={`tab ${adminMode === 'wishes' ? 'active' : ''}`} onClick={() => setAdminMode('wishes')}>
+                  Wishing Wall
+                </button>
+              </div>
+            </div>
+            {adminMode === 'messages' ? (
+              <MessagePanel
+                messages={messages}
+                activeTab={activeTab}
+                loading={messagesLoading}
+                editingId={editingId}
+                editText={editText}
+                pendingAction={pendingAction}
+                onTabChange={setActiveTab}
+                onEditTextChange={setEditText}
+                onStartEdit={(message) => {
+                  setEditingId(message.id);
+                  setEditText(message.text);
+                }}
+                onCancelEdit={() => {
+                  setEditingId(null);
+                  setEditText('');
+                }}
+                onSaveEdit={handleSaveEdit}
+                onApprove={handleApprove}
+                onReject={handleReject}
+                onDelete={handleDeleteMessage}
+                onBan={handleBan}
+                onBulkApprove={handleBulkApprove}
+                onBulkReject={handleBulkReject}
+                onBulkDelete={handleBulkDelete}
+                onSendTestMessage={handleSendTestMessage}
+                onClearScreen={handleClearScreen}
+                onExportCsv={handleExportCSV}
+              />
+            ) : (
+              <WishingWallPanel
+                selectedEvent={selectedEvent}
+                shareBaseUrl={shareBaseUrl}
+                onEventUpdated={handleWishingWallEventUpdated}
+                onToast={showToast}
+              />
+            )}
+          </>
         )}
 
         <AdminSidebar

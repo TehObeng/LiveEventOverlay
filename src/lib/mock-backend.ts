@@ -6,7 +6,17 @@ import path from 'node:path';
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { NextResponse } from 'next/server';
 import { toPublicApprovedMessage } from '@/lib/public';
-import { DEFAULT_OVERLAY_CONFIG, EventData, Message, SiteContent } from '@/lib/types';
+import {
+  DEFAULT_OVERLAY_CONFIG,
+  DEFAULT_WISHING_WALL_OUTPUT,
+  EventData,
+  Message,
+  PublicWish,
+  PublicWishRealtimeEvent,
+  SiteContent,
+  Wish,
+  WishingWallOutput,
+} from '@/lib/types';
 import {
   DEFAULT_E2E_ADMIN_PASSWORD,
   getE2EAdminEmail,
@@ -20,11 +30,14 @@ import { ServiceRoleSupabaseClientLike } from '@/lib/supabase-like';
 import { PublicRealtimeEvent } from '@/lib/types';
 
 const MOCK_ADMIN_ID = '00000000-0000-4000-8000-000000000001';
-const STORE_FILE_PATH = path.join(process.cwd(), 'data', 'local-db.json');
+const MOCK_STORE_NAMESPACE = process.env.MOCK_BACKEND_STORE_NAMESPACE || '';
+const STORE_FILE_PATH = MOCK_STORE_NAMESPACE
+  ? path.join(process.cwd(), 'output', 'mock-backend', `${MOCK_STORE_NAMESPACE}.json`)
+  : path.join(process.cwd(), 'data', 'local-db.json');
 const KV_STORE_KEY = 'liveeventoverlay:mock-db';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
-type TableName = 'events' | 'messages' | 'admin_users' | 'site_content';
+type TableName = 'events' | 'messages' | 'admin_users' | 'site_content' | 'wishes' | 'wishing_wall_outputs';
 type MockResult = {
   data: unknown;
   error: { message: string } | null;
@@ -33,6 +46,8 @@ type MockResult = {
 type MockDatabaseState = {
   events: EventData[];
   messages: Message[];
+  wishes: Wish[];
+  wishing_wall_outputs: WishingWallOutput[];
   admin_users: Array<{
     user_id: string;
     email: string;
@@ -50,7 +65,15 @@ type MockDatabaseState = {
 
 type RealtimeEventPayload =
   | Omit<Extract<PublicRealtimeEvent, { type: 'approved-message' }>, 'seq'>
-  | Omit<Extract<PublicRealtimeEvent, { type: 'overlay-cleared' }>, 'seq'>;
+  | Omit<Extract<PublicRealtimeEvent, { type: 'overlay-cleared' }>, 'seq'>
+  | Omit<Extract<PublicWishRealtimeEvent, { type: 'approved-wish' }>, 'seq'>
+  | Omit<Extract<PublicWishRealtimeEvent, { type: 'rejected-wish' }>, 'seq'>
+  | Omit<Extract<PublicWishRealtimeEvent, { type: 'wall-cleared' }>, 'seq'>
+  | Omit<Extract<PublicWishRealtimeEvent, { type: 'output-config-updated' }>, 'seq'>;
+
+type EventScopedRealtimeEventPayload = Exclude<RealtimeEventPayload, { type: 'output-config-updated' }>;
+
+type RealtimeEvent = PublicRealtimeEvent | PublicWishRealtimeEvent;
 
 type Filter =
   | { type: 'eq'; column: string; value: unknown }
@@ -66,7 +89,7 @@ declare global {
   var __LIVE_CHAT_MOCK_DB__: MockDatabaseState | undefined;
   var __LIVE_CHAT_MOCK_RT_SEQ__: number | undefined;
   var __LIVE_CHAT_MOCK_RT_SUBSCRIBERS__:
-    | Map<string, Set<(event: PublicRealtimeEvent) => void>>
+    | Map<string, Set<(event: RealtimeEvent) => void>>
     | undefined;
 }
 
@@ -74,8 +97,6 @@ type KvLike = {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
 };
-
-let defaultAdminPasswordHash: string | null = null;
 
 function getRealtimeSubscribers() {
   if (!globalThis.__LIVE_CHAT_MOCK_RT_SUBSCRIBERS__) {
@@ -90,8 +111,8 @@ function nextRealtimeSequence() {
   return globalThis.__LIVE_CHAT_MOCK_RT_SEQ__;
 }
 
-function emitRealtimeEvent(event: RealtimeEventPayload) {
-  const subscribers = getRealtimeSubscribers().get(event.eventId);
+function emitRealtimeEventForEvent(eventId: string, event: RealtimeEventPayload) {
+  const subscribers = getRealtimeSubscribers().get(eventId);
   if (!subscribers || subscribers.size === 0) {
     return;
   }
@@ -99,11 +120,15 @@ function emitRealtimeEvent(event: RealtimeEventPayload) {
   const payload = {
     ...event,
     seq: nextRealtimeSequence(),
-  } as PublicRealtimeEvent;
+  } as RealtimeEvent;
 
   for (const subscriber of subscribers) {
     subscriber(payload);
   }
+}
+
+function emitRealtimeEvent(event: EventScopedRealtimeEventPayload) {
+  emitRealtimeEventForEvent(event.eventId, event);
 }
 
 function emitStateChanges(previous: MockDatabaseState | undefined, next: MockDatabaseState) {
@@ -137,15 +162,86 @@ function emitStateChanges(previous: MockDatabaseState | undefined, next: MockDat
   const previousEvents = new Map(previous.events.map((event) => [event.id, event]));
   for (const event of next.events) {
     const previousEvent = previousEvents.get(event.id);
-    if (previousEvent?.overlay_cleared_at === event.overlay_cleared_at) {
-      continue;
+    if (previousEvent?.overlay_cleared_at !== event.overlay_cleared_at) {
+      emitRealtimeEvent({
+        type: 'overlay-cleared',
+        eventId: event.id,
+        clearedAt: event.overlay_cleared_at ?? null,
+      });
     }
 
-    emitRealtimeEvent({
-      type: 'overlay-cleared',
-      eventId: event.id,
-      clearedAt: event.overlay_cleared_at ?? null,
-    });
+    if (previousEvent?.wishing_wall_cleared_at !== event.wishing_wall_cleared_at) {
+      emitRealtimeEvent({
+        type: 'wall-cleared',
+        eventId: event.id,
+        clearedAt: event.wishing_wall_cleared_at ?? null,
+      });
+    }
+  }
+
+  const previousWishes = new Map(previous.wishes.map((wish) => [wish.id, wish]));
+  for (const wish of next.wishes) {
+    if (wish.status === 'approved' && wish.approved_at) {
+      const previousWish = previousWishes.get(wish.id);
+      if (
+        !previousWish ||
+        previousWish.status !== 'approved' ||
+        previousWish.approved_at !== wish.approved_at ||
+        previousWish.text !== wish.text ||
+        previousWish.sender_name !== wish.sender_name
+      ) {
+        emitRealtimeEvent({
+          type: 'approved-wish',
+          eventId: wish.event_id,
+          wish: {
+            id: wish.id,
+            text: wish.text,
+            sender_name: wish.sender_name,
+            approved_at: wish.approved_at,
+          } as PublicWish,
+        });
+      }
+    }
+
+    if (wish.status === 'rejected') {
+      const previousWish = previousWishes.get(wish.id);
+      if (!previousWish || previousWish.status !== 'rejected') {
+        emitRealtimeEvent({
+          type: 'rejected-wish',
+          eventId: wish.event_id,
+          wishId: wish.id,
+        });
+      }
+    }
+  }
+
+  const previousOutputs = new Map(previous.wishing_wall_outputs.map((output) => [output.id, output]));
+  for (const output of next.wishing_wall_outputs) {
+    const previousOutput = previousOutputs.get(output.id);
+    if (
+      !previousOutput ||
+      previousOutput.name !== output.name ||
+      previousOutput.width !== output.width ||
+      previousOutput.height !== output.height ||
+      previousOutput.max_visible_wishes !== output.max_visible_wishes ||
+      previousOutput.card_min_width !== output.card_min_width ||
+      previousOutput.card_max_width !== output.card_max_width ||
+      previousOutput.font_size !== output.font_size ||
+      previousOutput.text_color !== output.text_color ||
+      previousOutput.card_bg_color !== output.card_bg_color ||
+      previousOutput.card_bg_opacity !== output.card_bg_opacity ||
+      previousOutput.accent_color !== output.accent_color ||
+      previousOutput.animation_intensity !== output.animation_intensity ||
+      previousOutput.font_family !== output.font_family
+    ) {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { created_at: _c, updated_at: _u, ...publicOutput } = output;
+      emitRealtimeEventForEvent(output.event_id, {
+        type: 'output-config-updated',
+        outputId: output.id,
+        output: publicOutput,
+      });
+    }
   }
 }
 
@@ -249,14 +345,6 @@ function createPasswordHash(password: string) {
   return `${salt}:${hash}`;
 }
 
-function getDefaultAdminPasswordHash() {
-  if (!defaultAdminPasswordHash) {
-    defaultAdminPasswordHash = createPasswordHash(getE2EAdminPassword());
-  }
-
-  return defaultAdminPasswordHash;
-}
-
 function verifyPassword(password: string, passwordHash: string) {
   const [salt, storedHash] = passwordHash.split(':');
 
@@ -294,6 +382,8 @@ function buildInitialState(): MockDatabaseState {
     is_active: true,
     created_at: createdAt,
     overlay_cleared_at: null,
+    wishing_wall_enabled: false,
+    wishing_wall_cleared_at: null,
   };
 
   const messages: Message[] = [
@@ -328,6 +418,8 @@ function buildInitialState(): MockDatabaseState {
   return {
     events: [event],
     messages,
+    wishes: [],
+    wishing_wall_outputs: [],
     admin_users: [
       {
         user_id: RESERVED_SUPER_ADMIN.user_id,
@@ -388,11 +480,37 @@ function normalizeStoredState(raw: Partial<MockDatabaseState>) {
   const state = buildInitialState();
 
   if (Array.isArray(raw.events)) {
-    state.events = raw.events as EventData[];
+    state.events = raw.events.map((event) =>
+      createEventRecord(
+        event && typeof event === 'object'
+          ? (event as unknown as Record<string, unknown>)
+          : {},
+      ),
+    );
   }
 
   if (Array.isArray(raw.messages)) {
     state.messages = raw.messages as Message[];
+  }
+
+  if (Array.isArray(raw.wishes)) {
+    state.wishes = raw.wishes.map((wish) =>
+      createWishRecord(
+        wish && typeof wish === 'object'
+          ? (wish as unknown as Record<string, unknown>)
+          : {},
+      ),
+    );
+  }
+
+  if (Array.isArray(raw.wishing_wall_outputs)) {
+    state.wishing_wall_outputs = raw.wishing_wall_outputs.map((output) =>
+      createWishingWallOutputRecord(
+        output && typeof output === 'object'
+          ? (output as unknown as Record<string, unknown>)
+          : {},
+      ),
+    );
   }
 
   if (Array.isArray(raw.site_content)) {
@@ -584,6 +702,10 @@ function createEventRecord(input: Record<string, unknown>): EventData {
       typeof input.created_at === 'string' ? input.created_at : new Date().toISOString(),
     overlay_cleared_at:
       typeof input.overlay_cleared_at === 'string' ? input.overlay_cleared_at : null,
+    wishing_wall_enabled:
+      typeof input.wishing_wall_enabled === 'boolean' ? input.wishing_wall_enabled : false,
+    wishing_wall_cleared_at:
+      typeof input.wishing_wall_cleared_at === 'string' ? input.wishing_wall_cleared_at : null,
   };
 }
 
@@ -605,6 +727,40 @@ function createMessageRecord(input: Record<string, unknown>): Message {
       typeof input.created_at === 'string' ? input.created_at : new Date().toISOString(),
     approved_at: typeof input.approved_at === 'string' ? input.approved_at : null,
     approved_by: typeof input.approved_by === 'string' ? input.approved_by : null,
+  };
+}
+
+function createWishRecord(input: Record<string, unknown>): Wish {
+  return {
+    id: typeof input.id === 'string' ? input.id : crypto.randomUUID(),
+    event_id: String(input.event_id || getE2EEventId()),
+    text: typeof input.text === 'string' ? input.text : '',
+    sender_name: typeof input.sender_name === 'string' ? input.sender_name : null,
+    status:
+      input.status === 'approved' || input.status === 'rejected' ? input.status : 'pending',
+    ip_hash: typeof input.ip_hash === 'string' ? input.ip_hash : null,
+    is_banned: typeof input.is_banned === 'boolean' ? input.is_banned : false,
+    created_at:
+      typeof input.created_at === 'string' ? input.created_at : new Date().toISOString(),
+    approved_at: typeof input.approved_at === 'string' ? input.approved_at : null,
+    approved_by: typeof input.approved_by === 'string' ? input.approved_by : null,
+  };
+}
+
+function createWishingWallOutputRecord(input: Record<string, unknown>): WishingWallOutput {
+  const now = new Date().toISOString();
+  return {
+    id: typeof input.id === 'string' ? input.id : crypto.randomUUID(),
+    event_id: String(input.event_id || getE2EEventId()),
+    name: typeof input.name === 'string' ? input.name : 'Untitled Output',
+    ...DEFAULT_WISHING_WALL_OUTPUT,
+    ...Object.fromEntries(
+      Object.entries(input).filter(([key]) => key !== 'id' && key !== 'event_id' && key !== 'name'),
+    ),
+    created_at:
+      typeof input.created_at === 'string' ? input.created_at : now,
+    updated_at:
+      typeof input.updated_at === 'string' ? input.updated_at : now,
   };
 }
 
@@ -701,7 +857,7 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
   }
 
   private async setTableRows(nextRows: unknown[]) {
-    const state = await getState();
+    const state = cloneValue(await getState());
     if (this.table === 'events') {
       state.events = nextRows as EventData[];
       await persistState(state);
@@ -709,6 +865,16 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
     }
     if (this.table === 'messages') {
       state.messages = nextRows as Message[];
+      await persistState(state);
+      return;
+    }
+    if (this.table === 'wishes') {
+      state.wishes = nextRows as Wish[];
+      await persistState(state);
+      return;
+    }
+    if (this.table === 'wishing_wall_outputs') {
+      state.wishing_wall_outputs = nextRows as WishingWallOutput[];
       await persistState(state);
       return;
     }
@@ -767,6 +933,12 @@ class MockQueryBuilder implements PromiseLike<MockResult> {
       await this.setTableRows([...currentRows, ...nextRows]);
     } else if (this.table === 'messages') {
       nextRows = rows.map((row) => createMessageRecord(row as Record<string, unknown>));
+      await this.setTableRows([...currentRows, ...nextRows]);
+    } else if (this.table === 'wishes') {
+      nextRows = rows.map((row) => createWishRecord(row as Record<string, unknown>));
+      await this.setTableRows([...currentRows, ...nextRows]);
+    } else if (this.table === 'wishing_wall_outputs') {
+      nextRows = rows.map((row) => createWishingWallOutputRecord(row as Record<string, unknown>));
       await this.setTableRows([...currentRows, ...nextRows]);
     } else if (this.table === 'site_content') {
       const incoming = rows.map((row) => row as Record<string, unknown>);
@@ -913,10 +1085,10 @@ export function createMockServiceRoleClient(): ServiceRoleSupabaseClientLike {
 
 export function subscribeToMockRealtimeEvents(
   eventId: string,
-  listener: (event: PublicRealtimeEvent) => void,
+  listener: (event: RealtimeEvent) => void,
 ) {
   const subscribers = getRealtimeSubscribers();
-  const listeners = subscribers.get(eventId) || new Set<(event: PublicRealtimeEvent) => void>();
+  const listeners = subscribers.get(eventId) || new Set<(event: RealtimeEvent) => void>();
   listeners.add(listener);
   subscribers.set(eventId, listeners);
 
