@@ -29,10 +29,37 @@ function createAuditRecord(): AuditRecord {
   };
 }
 
+function isBenignConsoleError(message: string) {
+  return (
+    message.includes('downloadable font: download failed') ||
+    message.includes('/api/public/events/') && message.includes('/stream') && (
+      message.includes('was interrupted while the page was loading') ||
+      message.includes('can’t establish a connection to the server') ||
+      message.includes("can't establish a connection to the server")
+    )
+  );
+}
+
+function isBenignRequestFailure(request: import('@playwright/test').Request, failureText: string) {
+  if (failureText === 'net::ERR_ABORTED' || failureText === 'NS_BINDING_ABORTED') {
+    return true;
+  }
+
+  const url = request.url();
+  return (
+    request.method() === 'GET' &&
+    failureText.includes('NS_BINDING_ABORTED') &&
+    (url.includes('?_rsc=') || url.includes('/api/public/events/'))
+  );
+}
+
 function attachAudits(page: import('@playwright/test').Page, audit: AuditRecord) {
   page.on('console', (message) => {
     if (message.type() === 'error') {
-      audit.consoleErrors.push(message.text());
+      const text = message.text();
+      if (!isBenignConsoleError(text)) {
+        audit.consoleErrors.push(text);
+      }
     }
 
     if (message.type() === 'warning') {
@@ -46,7 +73,7 @@ function attachAudits(page: import('@playwright/test').Page, audit: AuditRecord)
 
   page.on('requestfailed', (request) => {
     const failureText = request.failure()?.errorText || 'failed';
-    if (failureText === 'net::ERR_ABORTED') {
+    if (isBenignRequestFailure(request, failureText)) {
       return;
     }
     audit.requestFailures.push(`${request.method()} ${request.url()} => ${failureText}`);

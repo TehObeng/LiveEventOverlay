@@ -30,7 +30,9 @@
       "auto_approve": false,
       "is_active": true,
       "created_at": "2026-04-06T05:10:29.262Z",
-      "overlay_cleared_at": "2026-04-06T05:10:43.355Z"
+      "overlay_cleared_at": "2026-04-06T05:10:43.355Z",
+      "wishing_wall_enabled": true,
+      "wishing_wall_cleared_at": null
     },
     {
       "id": "3ff94b60-43e7-4fce-b291-48fa6a6f9416",
@@ -62,7 +64,9 @@
       "auto_approve": true,
       "is_active": true,
       "created_at": "2026-04-06T05:10:45.230Z",
-      "overlay_cleared_at": null
+      "overlay_cleared_at": null,
+      "wishing_wall_enabled": false,
+      "wishing_wall_cleared_at": null
     }
   ],
   "messages": [
@@ -108,7 +112,7 @@
     {
       "id": "515b90f0-d74c-415d-93ad-0aef6f2da55a",
       "event_id": "11111111-1111-4111-8111-111111111111",
-      "text": "Mantap! 💪",
+      "text": "Mantap! \ud83d\udcaa",
       "sender_name": "Admin Test",
       "status": "approved",
       "risk_level": "safe",
@@ -123,11 +127,46 @@
     {
       "user_id": "00000000-0000-4000-8000-000000000001",
       "email": "smdanel321@gmail.com",
-      "password_hash": "e525648141dd4604e3736f06210d6297:19e4816990aa50acbe3111823193f755e36ab2dac08a527940845a54f3343d0aa55d254a4f03e1dd71763bddd9adda559fd99cf40598f9486c345d0924b343ec",
+      "password_hash": "67d9ca7d866feb68462a05a4b133d7d3:ae545d924424104a518db481c88b3b9f9c4d6b7391a795084f94cd1dd22736bc600f06a9e4d89631bdbe8b472e61af86184c7ef2c0efdfba0e47df4b6b727b6b",
       "is_active": true,
       "role": "admin"
     }
   ],
   "sessions": [],
-  "site_content": []
+  "site_content": [],
+  "wishes": [
+    {
+      "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "event_id": "11111111-1111-4111-8111-111111111111",
+      "text": "Selamat datang di Wishing Board live.",
+      "sender_name": "LiveEvent",
+      "status": "approved",
+      "ip_hash": "seed-wish",
+      "is_banned": false,
+      "created_at": "2026-06-09T04:21:42.268Z",
+      "approved_at": "2026-06-09T04:21:42.268Z",
+      "approved_by": "seed"
+    }
+  ],
+  "wishing_wall_outputs": [
+    {
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "event_id": "11111111-1111-4111-8111-111111111111",
+      "name": "Main Wishing Board",
+      "width": 1920,
+      "height": 1080,
+      "max_visible_wishes": 30,
+      "card_min_width": 220,
+      "card_max_width": 360,
+      "font_size": 24,
+      "text_color": "#FFFFFF",
+      "card_bg_color": "#1f2937",
+      "card_bg_opacity": 0.85,
+      "accent_color": "#f472b6",
+      "animation_intensity": 0.5,
+      "font_family": "Arial",
+      "created_at": "2026-06-09T04:21:42.268Z",
+      "updated_at": "2026-06-09T04:21:42.268Z"
+    }
+  ]
 }

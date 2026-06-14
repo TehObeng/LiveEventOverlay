@@ -18,11 +18,11 @@ import {
   WishingWallOutput,
 } from '@/lib/types';
 import {
-  DEFAULT_E2E_ADMIN_PASSWORD,
   getE2EAdminEmail,
   getE2EAdminPassword,
   getE2EEventId,
   getE2EEventName,
+  hasConfiguredLocalAdminPassword,
   MOCK_SESSION_COOKIE,
 } from '@/lib/e2e-config';
 import { normalizeOverlayConfig } from '@/lib/public';
@@ -245,20 +245,12 @@ function emitStateChanges(previous: MockDatabaseState | undefined, next: MockDat
   }
 }
 
-// Reserved built-in local super admin. Never remove this fallback account.
-const RESERVED_SUPER_ADMIN = {
-  user_id: MOCK_ADMIN_ID,
-  email: 'smdanel321@gmail.com',
-  password: 'kanzen333E',
-  role: 'admin' as const,
-};
-
 function createSessionSigningSecret() {
   return (
     process.env.MOCK_SESSION_SECRET ||
     process.env.LOCAL_ADMIN_PASSWORD ||
     process.env.E2E_ADMIN_PASSWORD ||
-    DEFAULT_E2E_ADMIN_PASSWORD
+    'local-session-secret-not-configured'
   );
 }
 
@@ -420,60 +412,36 @@ function buildInitialState(): MockDatabaseState {
     messages,
     wishes: [],
     wishing_wall_outputs: [],
-    admin_users: [
-      {
-        user_id: RESERVED_SUPER_ADMIN.user_id,
-        email: RESERVED_SUPER_ADMIN.email,
-        password_hash: createPasswordHash(RESERVED_SUPER_ADMIN.password),
-        is_active: true,
-        role: RESERVED_SUPER_ADMIN.role,
-      },
-    ],
+    admin_users: [],
     sessions: [],
     site_content: [],
   };
 }
 
-function ensureReservedSuperAdmin(state: MockDatabaseState) {
-  const reservedEmail = RESERVED_SUPER_ADMIN.email.toLowerCase();
-  const existingIndex = state.admin_users.findIndex(
-    (admin) => admin.email.toLowerCase() === reservedEmail,
-  );
-
-  const reservedUser = {
-    user_id: RESERVED_SUPER_ADMIN.user_id,
-    email: RESERVED_SUPER_ADMIN.email,
-    password_hash: createPasswordHash(RESERVED_SUPER_ADMIN.password),
-    is_active: true,
-    role: RESERVED_SUPER_ADMIN.role,
-  };
-
-  if (existingIndex >= 0) {
-    state.admin_users[existingIndex] = {
-      ...state.admin_users[existingIndex],
-      ...reservedUser,
-    };
-    return;
-  }
-
-  state.admin_users.push(reservedUser);
-}
-
 function ensureConfiguredAdmin(state: MockDatabaseState) {
-  const configuredEmail = getE2EAdminEmail();
-  if (configuredEmail.toLowerCase() === RESERVED_SUPER_ADMIN.email.toLowerCase()) {
+  if (!hasConfiguredLocalAdminPassword()) {
     return;
   }
 
-  if (!state.admin_users.some((admin) => admin.email.toLowerCase() === configuredEmail.toLowerCase())) {
-    state.admin_users.push({
-      user_id: crypto.randomUUID(),
+  const configuredEmail = getE2EAdminEmail();
+
+  const existingIndex = state.admin_users.findIndex(
+    (admin) => admin.email.toLowerCase() === configuredEmail.toLowerCase(),
+  );
+  const configuredAdmin = {
+      user_id: existingIndex >= 0 ? state.admin_users[existingIndex].user_id : MOCK_ADMIN_ID,
       email: configuredEmail,
       password_hash: createPasswordHash(getE2EAdminPassword()),
       is_active: true,
       role: 'admin',
-    });
+  } as const;
+
+  if (existingIndex >= 0) {
+    state.admin_users[existingIndex] = configuredAdmin;
+    return;
   }
+
+  state.admin_users.push(configuredAdmin);
 }
 
 function normalizeStoredState(raw: Partial<MockDatabaseState>) {
@@ -550,7 +518,6 @@ function normalizeStoredState(raw: Partial<MockDatabaseState>) {
       );
   }
 
-  ensureReservedSuperAdmin(state);
   ensureConfiguredAdmin(state);
 
   if (Array.isArray(raw.sessions)) {
@@ -647,7 +614,9 @@ async function getState() {
 }
 
 export async function resetMockDatabase() {
-  globalThis.__LIVE_CHAT_MOCK_DB__ = buildInitialState();
+  const state = buildInitialState();
+  ensureConfiguredAdmin(state);
+  globalThis.__LIVE_CHAT_MOCK_DB__ = state;
   await persistState(globalThis.__LIVE_CHAT_MOCK_DB__);
   return cloneValue(globalThis.__LIVE_CHAT_MOCK_DB__);
 }
@@ -1156,6 +1125,18 @@ export function clearMockSessionResponse(cookieValue: string | undefined, payloa
 
 export async function validateMockLogin(email: string, password: string) {
   const normalizedEmail = email.trim().toLowerCase();
+  const configuredEmail = getE2EAdminEmail().trim().toLowerCase();
+  const configuredPassword = getE2EAdminPassword();
+
+  // Production-local admin auth is allowed only when an explicit secret is
+  // configured. This avoids any baked-in/default credential path while still
+  // letting the local backend authenticate without a Supabase project.
+  if (hasConfiguredLocalAdminPassword() && normalizedEmail === configuredEmail && configuredPassword) {
+    const candidate = Buffer.from(password);
+    const expected = Buffer.from(configuredPassword);
+    return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+  }
+
   const state = await getState();
   const admin = state.admin_users.find((item) => item.email.toLowerCase() === normalizedEmail && item.is_active);
 

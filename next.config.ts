@@ -57,10 +57,6 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_BUILD_VERSION: buildVersion,
     NEXT_PUBLIC_BUILD_TIME: buildTime,
     NEXT_PUBLIC_BUILD_COMMIT: buildCommit,
-    E2E_EVENT_NAME: process.env.E2E_EVENT_NAME,
-    E2E_ADMIN_EMAIL: process.env.E2E_ADMIN_EMAIL,
-    E2E_ADMIN_PASSWORD: process.env.E2E_ADMIN_PASSWORD,
-    E2E_USE_MOCK_BACKEND: process.env.E2E_USE_MOCK_BACKEND,
   },
   async headers() {
     return [

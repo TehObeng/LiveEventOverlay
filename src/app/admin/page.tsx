@@ -88,7 +88,11 @@ export default function AdminPage() {
   const [configError, setConfigError] = useState(false);
 
   const [events, setEvents] = useState<EventData[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(false);
+  // Start in loading state so the admin shell does not expose an enabled/disabled
+  // event selector before the first event list request settles. This keeps the
+  // UI from flashing an empty selector and makes real-browser automation wait
+  // for usable admin data instead of racing hydration/network work.
+  const [eventsLoading, setEventsLoading] = useState(true);
   const [selectedEventId, setSelectedEventId] = useState('');
   const [showCreateEvent, setShowCreateEvent] = useState(false);
   const [showEditEvent, setShowEditEvent] = useState(false);
@@ -199,26 +203,30 @@ export default function AdminPage() {
   }, [showToast]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured()) {
+    const localAdminBackend =
+      process.env.NEXT_PUBLIC_E2E_MOCK_BACKEND === '1' ||
+      getRuntimeDataBackendLabel() === 'local';
+
+    if (!isSupabaseConfigured() && !localAdminBackend) {
       setConfigError(true);
       setAuthLoading(false);
       return;
     }
 
     let active = true;
-    const supabase = getBrowserSupabaseClient();
+    const supabase = isSupabaseConfigured() ? getBrowserSupabaseClient() : null;
 
     const bootstrap = async () => {
       try {
-        const { data: authUser, error } = await supabase.auth.getUser();
-        if (!active) return;
+        if (supabase) {
+          const { data: authUser, error } = await supabase.auth.getUser();
+          if (!active) return;
 
-        if (error && !isSupabaseSessionMissingError(error)) {
-          throw error;
-        }
+          if (error && !isSupabaseSessionMissingError(error)) {
+            throw error;
+          }
 
-        if (!authUser.user) {
-          if (!process.env.NEXT_PUBLIC_E2E_MOCK_BACKEND || process.env.NEXT_PUBLIC_E2E_MOCK_BACKEND !== '1') {
+          if (!authUser.user && !localAdminBackend) {
             router.replace('/admin/login');
             return;
           }
@@ -234,6 +242,7 @@ export default function AdminPage() {
           setUser(null);
 
           if (
+            supabase &&
             error instanceof ApiRequestError &&
             (error.status === 401 || error.status === 403)
           ) {
@@ -252,18 +261,18 @@ export default function AdminPage() {
 
     void bootstrap();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+    const subscription = supabase?.auth.onAuthStateChange((event, session) => {
       if (!active) return;
 
       if (event === 'SIGNED_OUT' || !session) {
         setUser(null);
         router.replace('/admin/login');
       }
-    });
+    }).data.subscription;
 
     return () => {
       active = false;
-      subscription.unsubscribe();
+      subscription?.unsubscribe();
     };
   }, [router, showToast]);
 
